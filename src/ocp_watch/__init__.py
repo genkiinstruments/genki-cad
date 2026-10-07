@@ -1,5 +1,5 @@
 from multiprocessing.synchronize import Event as EventClass
-from ocp_vscode.__main__ import main as ocp_main
+from ocp_viewer.__main__ import main as ocp_main
 from importlib import import_module
 from argparse import ArgumentParser
 import multiprocessing as mp
