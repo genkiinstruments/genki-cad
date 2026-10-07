@@ -48,6 +48,10 @@ FIT = 0.2
 HEAD_RECESS = 0.6
 BASE_H = CLAMP_T + M25_HEAD_H + HEAD_RECESS
 COUNTERBORE_DEPTH = BASE_H - CLAMP_T
+# The counterbore roof prints as a bridge. Bridging it in one go strings
+# across the screw hole, so the roof steps in one layer at a time: a slot,
+# then a square, then the round hole, each bridged onto the layer below.
+LAYER_H = 0.2
 # Extra room under the encoder connectors in case the standoffs are shorter
 # than the connectors are tall, and a route for the plugs and cables.
 CHANNEL_W = ENC_CONNECTOR_W + 2.5
@@ -116,6 +120,17 @@ def build_base(n_motors=N_MOTORS):
             with bd.BuildSketch(), bd.Locations(*standoff_locations(x)):
                 bd.Circle(M25_HEAD_CLEARANCE / 2)
             bd.extrude(amount=COUNTERBORE_DEPTH, mode=bd.Mode.SUBTRACT)
+            for layer, size in enumerate(
+                ((M25_HEAD_CLEARANCE, M25_CLEARANCE), (M25_CLEARANCE, M25_CLEARANCE))
+            ):
+                with (
+                    bd.BuildSketch(
+                        bd.Plane.XY.offset(COUNTERBORE_DEPTH + layer * LAYER_H)
+                    ),
+                    bd.Locations(*standoff_locations(x)),
+                ):
+                    bd.Rectangle(*size)
+                bd.extrude(amount=LAYER_H, mode=bd.Mode.SUBTRACT)
 
             # Connector relief + cable run back under the driver to the edge
             y0, y1 = CHANNEL_START, BASE_Y1 + 1
