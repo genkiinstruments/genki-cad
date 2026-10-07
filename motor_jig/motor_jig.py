@@ -35,12 +35,9 @@ M25_HEAD_D = 4.5  # DIN 912 socket head, as in the 3dverk M2-M5 kit
 M25_HEAD_H = 2.4
 M25_HEAD_CLEARANCE = M25_HEAD_D + 0.9
 CLAMP_T = 3.0  # plate under the screw head: M2.5x6 leaves 3 mm in the standoff
-# Ruthex M2x4 heat-set insert (3.6 mm OD) for the driver screws; the extra
-# depth takes the plastic the insert pushes ahead of it and the M2x6 screw
-# tip (6 - 1.6 mm board = 4.4 mm).
-M2_INSERT_HOLE = 3.2
-M2_INSERT_L = 4.0
-M2_INSERT_HOLE_DEPTH = M2_INSERT_L + 1.0
+# The driver screws (M2.5x6) cut their own thread into a pilot hole in PLA.
+M25_PILOT = 2.2
+M25_PILOT_DEPTH = 8.0
 
 # --- Base ---
 FIT = 0.2
@@ -59,7 +56,7 @@ CHANNEL_DEPTH = 2.5
 CHANNEL_START = ENC_CONNECTOR_R - 0.1
 MARGIN = 4.0
 DRIVER_Y = MOTOR_D / 2 + 3.0 + DRIVER_D / 2
-DRIVER_POST_D = 6.0  # ~1.4 mm wall around the insert
+DRIVER_POST_D = 5.0
 DRIVER_POST_H = 4.0
 # The 115 x 31 mm strips are cut in half lengthwise, so the front ledge only
 # has to take a half strip. The cut edge leaves two square corners, so the
@@ -143,7 +140,7 @@ def build_base(n_motors=N_MOTORS):
                     mode=bd.Mode.SUBTRACT,
                 )
 
-            # Driver posts with M2 heat-set insert holes
+            # Driver posts with M2.5 pilot holes
             driver_holes = [
                 (x + dx, DRIVER_Y + dy)
                 for dx in (-DRIVER_HOLE_DX / 2, DRIVER_HOLE_DX / 2)
@@ -158,7 +155,7 @@ def build_base(n_motors=N_MOTORS):
             with bd.Locations(
                 *[(hx, hy, BASE_H + DRIVER_POST_H) for hx, hy in driver_holes]
             ):
-                bd.Hole(M2_INSERT_HOLE / 2, depth=M2_INSERT_HOLE_DEPTH)
+                bd.Hole(M25_PILOT / 2, depth=M25_PILOT_DEPTH)
 
         # Recesses for the anti-slip rubber strips, when the base is long
         # enough to take them (a single-motor test base is not).
