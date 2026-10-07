@@ -62,6 +62,7 @@ DRIVER_POST_H = 4.0
 # has to take a half strip. The cut edge leaves two square corners, so the
 # recess corners are nearly square too.
 FEET_SIZE = (115.0, 31.0 / 2)
+FEET_T = 3.0  # rubber thickness; stands FEET_T - FEET_RECESS proud
 FEET_RECESS_CORNER_R = 0.5
 FEET_RECESS = 1.0
 FEET_EDGE = 2.0
@@ -191,7 +192,6 @@ SHAFT_D = 4.0
 SHAFT_H = 3.0
 DRIVER_PCB = (26.0, DRIVER_D)
 DRIVER_COMPONENT_H = 2.0
-FEET_T = 1.5
 
 
 def build_hardware(n_motors=N_MOTORS):
