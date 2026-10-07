@@ -35,9 +35,10 @@ M25_HEAD_D = 4.5  # DIN 912 socket head, as in the 3dverk M2-M5 kit
 M25_HEAD_H = 2.4
 M25_HEAD_CLEARANCE = M25_HEAD_D + 0.9
 CLAMP_T = 3.0  # plate under the screw head: M2.5x6 leaves 3 mm in the standoff
-# The driver screws (M2.5x6) cut their own thread into a pilot hole in PLA.
-M25_PILOT = 2.2
-M25_PILOT_DEPTH = 8.0
+# The driver boards take M2 screws (M2x6 from the kit), which cut their own
+# thread into a pilot hole in PLA.
+M2_PILOT = 1.7
+M2_PILOT_DEPTH = 8.0
 
 # --- Base ---
 FIT = 0.2
@@ -141,7 +142,7 @@ def build_base(n_motors=N_MOTORS):
                     mode=bd.Mode.SUBTRACT,
                 )
 
-            # Driver posts with M2.5 pilot holes
+            # Driver posts with M2 pilot holes
             driver_holes = [
                 (x + dx, DRIVER_Y + dy)
                 for dx in (-DRIVER_HOLE_DX / 2, DRIVER_HOLE_DX / 2)
@@ -156,7 +157,7 @@ def build_base(n_motors=N_MOTORS):
             with bd.Locations(
                 *[(hx, hy, BASE_H + DRIVER_POST_H) for hx, hy in driver_holes]
             ):
-                bd.Hole(M25_PILOT / 2, depth=M25_PILOT_DEPTH)
+                bd.Hole(M2_PILOT / 2, depth=M2_PILOT_DEPTH)
 
         # Recesses for the anti-slip rubber strips, when the base is long
         # enough to take them (a single-motor test base is not).
