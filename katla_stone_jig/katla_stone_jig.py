@@ -124,11 +124,9 @@ FEELER_LABEL_W = 12.0  # bar extension the tab's label is engraved on
 
 assert max(depth for _, _, depth in KNOBS) + 2.0 <= GAUGE_T
 
-# --- Knob pocket test block: each pocket at a few depths round the nominal,
-# to find which one the real inserts sit right in ---
-KNOB_TEST_DEPTHS = [3.0, 3.2, 3.4]
-KNOB_TEST_GAP = 6.0
-KNOB_TEST_FLOOR = 1.6
+# --- Printed replicas of the knob inserts, to try in a stone's pockets ---
+REPLICA_GAP = 8.0
+REPLICA_BASE_CHAMFER = 0.3  # takes the first layer's flare off the diameter
 
 
 @cache
@@ -462,39 +460,19 @@ def build_stone(side):
     return bd.Pos(0, 0, FLOOR_T) * stone
 
 
-def build_knob_test():
-    """Block with a column of knob pockets per test depth, the depth
-    engraved above each column."""
-    widest = max(d for _, d, _ in KNOBS)
-    pitch = widest + KNOB_TEST_GAP
-    length = pitch * len(KNOB_TEST_DEPTHS) + KNOB_TEST_GAP
-    rows = [d for _, d, _ in KNOBS]
-    label_h = 8.0
-    width = sum(rows) + KNOB_TEST_GAP * (len(rows) + 1) + label_h
-    height = max(KNOB_TEST_DEPTHS) + KNOB_TEST_FLOOR
-    with bd.BuildPart() as part:
-        bd.Box(
-            length,
-            width,
-            height,
-            align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
-        )
-        bd.fillet(part.edges().filter_by(bd.Axis.Z), radius=3.0)
-        for col, depth in enumerate(KNOB_TEST_DEPTHS):
-            x = -length / 2 + KNOB_TEST_GAP + pitch * col + widest / 2
-            y = -width / 2 + KNOB_TEST_GAP
-            for d in rows:
-                with bd.Locations((x, y + d / 2, height)):
-                    bd.Hole((d + HOLE_COMP) / 2, depth=depth)
-                    bd.Hole(POP_HOLE_D / 2)
-                y += d + KNOB_TEST_GAP
-        with bd.BuildSketch(bd.Plane.XY.offset(height)):
-            for col, depth in enumerate(KNOB_TEST_DEPTHS):
-                x = -length / 2 + KNOB_TEST_GAP + pitch * col + widest / 2
-                with bd.Locations((x, width / 2 - label_h / 2 - 1)):
-                    bd.Text(f"{depth:.1f}", 5.5, font_style=BOLD)
-        bd.extrude(amount=-ENGRAVE, mode=bd.Mode.SUBTRACT)
-    return part.part
+def build_knob_replicas():
+    """The knob inserts at their nominal size, side by side, flat side
+    down: solid discs to drop into a cut stone's pockets."""
+    parts, x = [], 0.0
+    for _, d, depth in KNOBS:
+        with bd.BuildPart() as disc:
+            bd.Cylinder(
+                d / 2, depth, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN)
+            )
+            bd.chamfer(disc.edges().group_by(bd.Axis.Z)[0], REPLICA_BASE_CHAMFER)
+        parts.append(bd.Pos(x + d / 2, 0, 0) * disc.part)
+        x += d + REPLICA_GAP
+    return bd.Compound(children=parts)
 
 
 def build_gauge():
@@ -763,7 +741,7 @@ def export():
     for name, part in (
         ("katla_stone_jig", box),
         ("katla_stone_gauge", build_gauge().part),
-        ("katla_knob_test", build_knob_test()),
+        ("katla_knob_replicas", build_knob_replicas()),
         ("katla_side_panel", build_panel(both_faces=True)),
         ("katla_side_test_left", build_test_plate()),
     ):
