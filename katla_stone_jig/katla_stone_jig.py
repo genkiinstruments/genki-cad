@@ -75,7 +75,10 @@ TEST_RIB_W = 5.0
 TEST_RING_D = 14.0
 
 # --- Knob pockets the inserts go into: (name, diameter, depth) ---
-KNOBS = [("ON/OFF", 14.0, 3.2), ("FILTER", 24.0, 3.2)]
+# Inserts 3.3 mm thick, as the last batch. EHT's knob CAD (Rev02 and the
+# final Rev03) has 4.0 mm deep pockets; the knobs measure about 3.3, so
+# this follows the knobs until Allwin confirms what they make.
+KNOBS = [("ON/OFF", 14.0, 3.3), ("FILTER", 24.0, 3.3)]
 
 # --- Tolerances ---
 FIT = 0.25  # gap all round between the stone and the box wall
