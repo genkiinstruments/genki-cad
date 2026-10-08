@@ -1,0 +1,732 @@
+import math
+from functools import cache
+from pathlib import Path
+
+import build123d as bd
+from ocp_vscode import Camera, show
+
+# Check jig for Katla's lava stone parts, for Steinkompaní to try each piece
+# in before it ships to us.
+#
+# Box: the stone outline, how big the stone should be cut so it covers the
+# enclosure side with an even rim. Three of Katla's own M4 screws stand where
+# the side screws go, put in from underneath. A stone that drops over the
+# screws and into the box, and sits flush with its rim, has its holes,
+# outline and thickness right. The stones are mirror images, so one box does
+# both: the left stone goes in outer face up, the right one outer face down.
+#
+# Gauge: GO / NO-GO slots for the stone thickness, and copies of the knob
+# pockets that the stone inserts go into.
+#
+# Sources:
+# - Holes and side wall: EHT Genki_20841_BACK_Rev5.STEP, read directly from
+#   the file. A real Katla agrees: its bottom screw holes are 20 mm up.
+# - Outline: the side silhouette of BACK Rev5 with the FRONT Rev6 cover
+#   fitted on it, straight edges run on to sharp corners. That gives 131.97
+#   back and 50.44 top, against the (131.96) and (50.29) on EHT's
+#   Genki_20841_Assembly_Rev3.PDF (10.04.2025); its bottom and slope come
+#   out about 4 and 5.5 mm shorter there because EHT measured them over the
+#   rounded corners.
+# - The Figma dimension sheet sent to Steinkompaní (Messurments.pdf, Figma
+#   "Katla hljóðgervill" node 855:12695) copied those enclosure numbers and
+#   asked for the stone 1 mm larger all round. Its "27 mm" hole distances
+#   hold for the enclosure's back, slope and top, but the bottom holes are
+#   20 mm up, not 27, and 110 should be 115.5.
+# - Stone size: an even overhang past the enclosure on every edge. A stone
+#   Steinkompaní cut (measured 2026-10-08: edges 136 bottom, 136 back,
+#   185 slope, 51 top) overhung by +3 bottom, +2 back and top, but stopped
+#   1 mm short of the cover on the slope; the new ones should not.
+# - Knob pockets: EHT Volume_Knob / Filter_Knob Rev02 STEP.
+#
+# The side is laid flat as seen from outside the left side: x from the
+# enclosure's outer back face towards the front, y up from its underside.
+
+BACK_STEP = Path(__file__).with_name("Genki_20841_BACK_Rev5.STEP")
+FRONT_STEP = Path(__file__).with_name("Genki_20841_FRONT_Rev6.STEP")
+# FRONT Rev6 comes in its own frame; this moves it onto BACK Rev5, found by
+# the least overlap between the two (0.3 mm^3): the cover then sits on the
+# side walls' slope and top edges
+FRONT_TO_BACK = bd.Pos(0, 2.23, 133.15)
+
+# --- Stone ---
+STONE_OVERHANG = 2.0  # past the enclosure side (cover included), all round
+# Edge lengths of the measured stone (bottom, slope, top, back), for reference
+MEASURED_STONE_EDGES = [136.0, 185.0, 51.0, 136.0]
+STONE_T = 14.0
+# What the Figma sheet tells Steinkompaní; printed next to the real values
+SHEET_HOLE_EDGE = 27.0
+SHEET_BOTTOM_PITCH = 64.0
+SHEET_SLOPE_PITCH = 110.0
+# --- Screws: DIN 7991 M4x20, as on Katla (the sheet says "4 mm holes") ---
+SCREW_L = 20.0  # overall, head included
+# DIN 7991 M4 countersunk head: 90 deg, head up to 8.96 across
+SCREW_CLEAR_D = 4.5  # ISO 273 medium clearance for M4
+SCREW_HEAD_D = 9.2  # a little over the head so it sits just below flush
+SCREW_HEAD_ANGLE = 90.0
+
+# --- Printed stand-in for a stone panel ---
+# Binni takes one flat 45 deg pass off each edge: round the outer face and
+# down the four corners through the thickness; match that
+PANEL_EDGE_CHAMFER = 1.5
+PANEL_BASE_CHAMFER = 0.4  # bed-side edge break, also takes the elephant foot
+TEST_PLATE_T = 2.0  # quick-print outline and hole check
+TEST_RIM_W = 6.0
+TEST_RIB_W = 5.0
+TEST_RING_D = 14.0
+
+# --- Knob pockets the inserts go into: (name, diameter, depth) ---
+KNOBS = [("ON/OFF", 14.0, 3.75), ("FILTER", 24.0, 4.0)]
+
+# --- Tolerances ---
+FIT = 0.25  # gap all round between the stone and the box wall
+THICKNESS_TOL = 0.5
+# Small printed holes come out undersized; added to round holes only.
+HOLE_COMP = 0.1
+
+# --- Box ---
+# Each screw is clamped through the floor between its head, countersunk
+# underneath, and an M4 nut (DIN 934) sunk flush into the top, so it can't
+# work loose in the plastic. 20 - 8 = 12 mm of thread stands up, its tip
+# 2 mm under the rim.
+FLOOR_T = 8.0
+SCREW_HOLE_D = 4.3  # clearance; the nut does the holding
+NUT_AF = 7.0  # across flats
+NUT_H = 3.2
+NUT_FIT = 0.25  # extra across flats and depth for the pocket
+WALL_W = 3.0
+WALL_H = STONE_T  # a correct stone sits flush with the rim
+# Notches in the wall to get a finger under the stone
+NOTCH_W = 25.0
+CORNER_RELIEF_D = 2.0
+ENGRAVE = 0.6
+# Engraved strokes narrower than the 0.42 mm line close up when printed; bold
+# text at these sizes keeps them at about 0.5 mm or wider.
+BOLD = bd.FontStyle.BOLD
+
+# --- Gauge ---
+GAUGE_T = 8.0
+GAUGE_W = 48.0
+SLOT_DEPTH = 22.0
+GAUGE_GAP = 8.0
+POP_HOLE_D = 4.0  # to push an insert back out
+# Feeler tab for the gap between a stone and the box wall. A true stone
+# leaves FIT (0.25) all round; if this slides in anywhere, that edge is more
+# than about 0.5 mm off and the overhang there would look uneven.
+FEELER_T = 0.8
+FEELER_W = 12.0
+FEELER_L = 22.0
+FEELER_LABEL_W = 12.0  # bar extension the tab's label is engraved on
+
+assert max(depth for _, _, depth in KNOBS) + 2.0 <= GAUGE_T
+
+
+@cache
+def side_wall():
+    """The left side wall's outer face from EHT's STEP, laid flat as seen
+    from outside, holes included."""
+    back = bd.import_step(BACK_STEP)
+    x_min = back.bounding_box().min.X
+    face = max(
+        (
+            f
+            for f in back.faces()
+            if f.normal_at().X < -0.999 and abs(f.bounding_box().min.X - x_min) < 1e-3
+        ),
+        key=lambda f: f.area,
+    )
+    # Turning about Y by 90 deg sends the wall's normal (-X) up, its depth
+    # (+Z) to +X and keeps its height on +Y.
+    return bd.Rot(0, 90, 0) * bd.Pos(-x_min, 0, 0) * face
+
+
+def wall_corners():
+    """Side wall corners with its straight edges run on to sharp corners (the
+    sheet metal rounds them with bends; the stone is cut straight),
+    counter-clockwise from back-bottom."""
+    lines = [
+        (e.start_point(), e.end_point())
+        for e in side_wall().outer_wire().edges()
+        if e.geom_type == bd.GeomType.LINE
+    ]
+    corners = []
+    for (a, b), (c, d) in zip(lines, lines[1:] + lines[:1]):
+        # Where line a-b meets line c-d
+        r, q = b - a, d - c
+        t = ((c - a).X * q.Y - (c - a).Y * q.X) / (r.X * q.Y - r.Y * q.X)
+        corners.append(bd.Vector(round(a.X + r.X * t, 6), round(a.Y + r.Y * t, 6)))
+    assert len(corners) == 4
+    if (
+        sum(p.X * q.Y - q.X * p.Y for p, q in zip(corners, corners[1:] + corners[:1]))
+        < 0
+    ):
+        corners.reverse()
+    i = min(range(4), key=lambda i: corners[i].X + corners[i].Y)
+    return corners[i:] + corners[:i]
+
+
+@cache
+def side_corners():
+    """The enclosure's side as seen from outside, sharp-cornered, in the
+    order bottom-back, front-bottom, top, top-back: each side wall edge
+    moved out to the furthest point of the assembled enclosure (BACK and
+    the FRONT cover on it) beyond it. That runs the back edge to the back
+    face (past the bend) and takes in the cover over the slope and top."""
+    wall = wall_corners()
+    back = bd.import_step(BACK_STEP)
+    front = FRONT_TO_BACK * bd.import_step(FRONT_STEP)
+    # Seen from the side: depth (Z) across, height (Y) up
+    pts = [
+        bd.Vector(q.Z, q.Y)
+        for shape in (back, front)
+        for e in shape.edges()
+        for q in (e.position_at(i / 8) for i in range(9))
+    ]
+    out = []
+    for a, b in zip(wall, wall[1:] + wall[:1]):
+        t = (b - a).normalized()
+        n = bd.Vector(t.Y, -t.X)
+        out.append(round(max((p - a).dot(n) for p in pts), 3))
+    return grow(wall, out)
+
+
+def grow(corners, amount):
+    """Polygon with each edge moved outwards by `amount`, or by its own
+    amount from a list (one per edge, starting with corners[0] to
+    corners[1]), corners kept sharp. Negative shrinks it."""
+    amounts = amount if isinstance(amount, list) else [amount] * len(corners)
+    lines = []
+    for p, q, a in zip(corners, corners[1:] + corners[:1], amounts):
+        t = (q - p).normalized()
+        n = bd.Vector(t.Y, -t.X)  # outward for a counter-clockwise polygon
+        lines.append((p + n * a, t))
+    out = []
+    for (p, r), (q, s) in zip(lines[-1:] + lines[:-1], lines):
+        k = ((q - p).X * s.Y - (q - p).Y * s.X) / (r.X * s.Y - r.Y * s.X)
+        out.append(p + r * k)
+    return out
+
+
+def stone_corners(overhang=STONE_OVERHANG):
+    return grow(side_corners(), overhang)
+
+
+def holes():
+    """Screw hole centres: rear-bottom, front-bottom, top."""
+    centres = [w.edges()[0].arc_center for w in side_wall().inner_wires()]
+    bottom = sorted((p for p in centres if p.Y < 60), key=lambda p: p.X)
+    top = [p for p in centres if p.Y >= 60]
+    assert len(bottom) == 2 and len(top) == 1
+    return [bd.Vector(p.X, p.Y) for p in bottom + top]
+
+
+def edge_distance(p, a, b):
+    t = (b - a).normalized()
+    return abs((p - a).X * t.Y - (p - a).Y * t.X)
+
+
+def check():
+    """Print the stone and hole geometry, next to what the Figma sheet says."""
+    sc = side_corners()
+    slope = sc[2] - sc[1]
+    print(f"Slope angle: {math.degrees(math.atan2(slope.Y, -slope.X)):.2f} deg")
+    # EHT Assembly Rev3 reference sizes; bottom and slope are over the
+    # rounded corners, so these sharp ones run longer
+    print(
+        "Enclosure edges, sharp (Rev3 drawing): "
+        + "  ".join(
+            f"{n} {(q - p).length:.2f} ({ref})"
+            for n, p, q, ref in zip(
+                ("bottom", "slope", "top", "back"),
+                sc,
+                sc[1:] + sc[:1],
+                ("130.09", "176", "50.29", "131.96"),
+            )
+        )
+    )
+    st = stone_corners()
+    names = ["back-bottom", "front-bottom", "top", "top-back"]
+    print("Stone corners (x from enclosure back face, y up):")
+    for n, p in zip(names, st):
+        print(f"  {n:13s} ({p.X:7.2f}, {p.Y:7.2f})")
+    lengths = [(q - p).length for p, q in zip(st, st[1:] + st[:1])]
+    print(
+        "Stone edges (measured stone): "
+        + "  ".join(
+            f"{n} {length:.2f} ({m:g})"
+            for n, length, m in zip(
+                ("bottom", "slope", "top", "back"), lengths, MEASURED_STONE_EDGES
+            )
+        )
+    )
+    edges = {
+        "bottom": (st[0], st[1]),
+        "slope": (st[1], st[2]),
+        "top": (st[2], st[3]),
+        "back": (st[3], st[0]),
+    }
+    nearest = [("back", "bottom"), ("bottom", "slope"), ("slope", "top")]
+    rb, fb, tp = holes()
+    # The real enclosure: bottom holes 20 mm up (measured on a Katla)
+    assert abs(rb.Y - 20) < 0.01 and abs(fb.Y - 20) < 0.01
+    print(f"Holes, distance to the nearest stone edges (sheet: {SHEET_HOLE_EDGE:g}):")
+    for n, p, pair in zip(
+        ("rear-bottom", "front-bottom", "top"), (rb, fb, tp), nearest
+    ):
+        ds = [edge_distance(p, *edges[e]) for e in pair]
+        print(
+            f"  {n:13s} ({p.X:7.2f}, {p.Y:7.2f})  "
+            + "  ".join(f"{e} {d:.2f}" for e, d in zip(pair, ds))
+        )
+        # A countersunk head needs stone all round it
+        assert min(edge_distance(p, *e) for e in edges.values()) > SCREW_HEAD_D
+    pitch = (fb - rb).length
+    along = abs((tp - fb).dot(slope.normalized()))
+    print(f"Bottom hole pitch: {pitch:.2f} (sheet: {SHEET_BOTTOM_PITCH:g})")
+    print(
+        f"Front-bottom to top, along slope: {along:.2f}"
+        f" (sheet: {SHEET_SLOPE_PITCH:g}; straight line {(tp - fb).length:.2f})"
+    )
+
+
+def build_box():
+    """The check box, its floor down on z = 0, laid out as the left side seen
+    from outside. The screws go in from underneath."""
+    pocket_corners = grow(stone_corners(), FIT)
+    pocket = bd.Face(bd.Wire.make_polygon(pocket_corners))
+    rim = bd.offset(pocket, WALL_W, kind=bd.Kind.ARC)
+    # Printed inside corners come out rounded, and a sawn stone's corners are
+    # sharp; relieve them so the corners can't hold the stone up.
+    reliefs = [
+        bd.Pos(c.X, c.Y) * bd.Circle(CORNER_RELIEF_D / 2) for c in pocket_corners
+    ]
+    # Finger notches in the middle of the back and bottom edges
+    bb = bd.Face(bd.Wire.make_polygon(side_corners())).bounding_box()
+    notches = [
+        bd.Pos(bb.min.X, bb.center().Y) * bd.Rectangle(4 * WALL_W, NOTCH_W),
+        bd.Pos(bb.center().X - 15, bb.min.Y) * bd.Rectangle(NOTCH_W, 4 * WALL_W),
+    ]
+
+    with bd.BuildPart() as part:
+        bd.extrude(rim, FLOOR_T)
+        bd.extrude(bd.Plane.XY.offset(FLOOR_T) * (rim - pocket), WALL_H)
+        with bd.BuildSketch(bd.Plane.XY.offset(FLOOR_T)):
+            bd.insert(reliefs)
+        bd.extrude(amount=WALL_H, mode=bd.Mode.SUBTRACT)
+        with bd.BuildSketch(bd.Plane.XY.offset(FLOOR_T)):
+            bd.insert(notches)
+        bd.extrude(amount=WALL_H, mode=bd.Mode.SUBTRACT)
+
+        # Screw seats: countersunk from underneath, so the head sits flush
+        # with the bottom and the 45 deg cone prints without support
+        sink = (SCREW_HEAD_D - SCREW_HOLE_D) / 2
+        for h in holes():
+            with bd.Locations((h.X, h.Y, 0)):
+                bd.Cone(
+                    SCREW_HEAD_D / 2,
+                    SCREW_HOLE_D / 2,
+                    sink,
+                    align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+                    mode=bd.Mode.SUBTRACT,
+                )
+                bd.Cylinder(
+                    SCREW_HOLE_D / 2,
+                    FLOOR_T,
+                    align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+                    mode=bd.Mode.SUBTRACT,
+                )
+        # Nut pockets, open to the top so they print without support
+        with (
+            bd.BuildSketch(bd.Plane.XY.offset(FLOOR_T)),
+            bd.Locations(*[(h.X, h.Y) for h in holes()]),
+        ):
+            bd.RegularPolygon((NUT_AF + NUT_FIT) / 2, 6, major_radius=False)
+        bd.extrude(amount=-(NUT_H + NUT_FIT), mode=bd.Mode.SUBTRACT)
+
+        # Labels on the floor, under the stone: which way up each side goes
+        with bd.BuildSketch(bd.Plane.XY.offset(FLOOR_T)):
+            with bd.Locations((bb.center().X - 20, bb.min.Y + 80)):
+                bd.Text("VINSTRI: UTAN UPP", 7, font_style=BOLD)
+            with bd.Locations((bb.center().X - 20, bb.min.Y + 66)):
+                bd.Text("HÆGRI: UTAN NIÐUR", 7, font_style=BOLD)
+            with bd.Locations(
+                bd.Location((bb.min.X + 7, bb.center().Y + 35), (0, 0, 90))
+            ):
+                bd.Text("BAK", 8, font_style=BOLD)
+        bd.extrude(amount=-ENGRAVE, mode=bd.Mode.SUBTRACT)
+    return part.part
+
+
+def box_screws():
+    """The three M4x20 screws and their nuts as they sit in the box: heads
+    flush with its bottom, threads up, nuts flush in the floor."""
+    flip = bd.Rot(180, 0, 0)  # build_screw() has its head up
+    nut = bd.extrude(bd.RegularPolygon(NUT_AF / 2, 6, major_radius=False), NUT_H)
+    out = []
+    for h in holes():
+        out.append(bd.Pos(h.X, h.Y, 0) * flip * build_screw())
+        out.append(bd.Pos(h.X, h.Y, FLOOR_T - NUT_H - NUT_FIT) * nut)
+    return out
+
+
+def build_panel(both_faces=False):
+    """Left side panel, inside face down on z = 0 and the outside face, with
+    the screw countersinks, on top. The corners through the thickness and
+    the outer face's edges are chamfered the way Binni finishes his stones.
+    With both_faces the inside face is finished the same, so a printed one
+    turned over fits the right side too."""
+    outline = bd.Face(bd.Wire.make_polygon(stone_corners()))
+    hs = holes()
+    with bd.BuildPart() as part:
+        bd.extrude(outline, STONE_T)
+        # In one go: OpenCascade can't chamfer face edges that meet already
+        # chamfered corners
+        edges = part.edges().filter_by(bd.Axis.Z) + part.edges().group_by(bd.Axis.Z)[-1]
+        if both_faces:
+            edges += part.edges().group_by(bd.Axis.Z)[0]
+        bd.chamfer(edges, PANEL_EDGE_CHAMFER)
+        if not both_faces:
+            bd.chamfer(part.edges().group_by(bd.Axis.Z)[0], PANEL_BASE_CHAMFER)
+        with bd.Locations(*[(h.X, h.Y, STONE_T) for h in hs]):
+            bd.CounterSinkHole(
+                (SCREW_CLEAR_D + HOLE_COMP) / 2,
+                SCREW_HEAD_D / 2,
+                counter_sink_angle=SCREW_HEAD_ANGLE,
+            )
+        if both_faces:
+            # Countersinks from underneath too: a 90 deg cone up from z = 0
+            sink = (SCREW_HEAD_D - SCREW_CLEAR_D - HOLE_COMP) / 2
+            for h in hs:
+                with bd.Locations((h.X, h.Y, 0)):
+                    bd.Cone(
+                        SCREW_HEAD_D / 2,
+                        (SCREW_CLEAR_D + HOLE_COMP) / 2,
+                        sink,
+                        align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+                        mode=bd.Mode.SUBTRACT,
+                    )
+    return part.part
+
+
+def build_test_plate():
+    """Open frame of the left panel to hold against a Katla, quick to print:
+    the stone's outline as a rim, a ring round each screw hole, and ribs
+    from each hole to the others and square to its nearest edges."""
+    st = stone_corners()
+    outline = bd.Face(bd.Wire.make_polygon(st))
+    inner = bd.Face(bd.Wire.make_polygon(grow(st, -TEST_RIM_W)))
+    hs = holes()
+
+    def rib(a, b):
+        d = b - a
+        return (
+            bd.Pos((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+            * bd.Rot(0, 0, math.degrees(math.atan2(d.Y, d.X)))
+            * bd.Rectangle(d.length, TEST_RIB_W)
+        )
+
+    def foot(p, a, b):
+        t = (b - a).normalized()
+        return a + t * (p - a).dot(t)
+
+    edges = list(zip(st, st[1:] + st[:1]))  # bottom, slope, top, back
+    nearest = [(3, 0), (0, 1), (1, 2)]  # rear-bottom, front-bottom, top
+    ribs = [rib(a, b) for a, b in zip(hs, hs[1:] + hs[:1])]
+    ribs += [rib(h, foot(h, *edges[i])) for h, pair in zip(hs, nearest) for i in pair]
+    rings = [bd.Pos(h.X, h.Y) * bd.Circle(TEST_RING_D / 2) for h in hs]
+    frame = (outline - inner) + (bd.Sketch() + ribs + rings) & outline
+    with bd.BuildPart() as part:
+        bd.extrude(frame, TEST_PLATE_T)
+        with bd.Locations(*[(h.X, h.Y, TEST_PLATE_T) for h in hs]):
+            bd.Hole((SCREW_CLEAR_D + HOLE_COMP) / 2)
+    return part.part
+
+
+def build_stone(side):
+    """Preview of a correctly cut stone sitting in the box: the left one
+    outer face up, the right one outer face down, which is the same outline
+    and holes."""
+    stone = build_panel()
+    if side == "right":
+        stone = bd.mirror(stone, bd.Plane.XY.offset(STONE_T / 2))
+    return bd.Pos(0, 0, FLOOR_T) * stone
+
+
+def build_gauge():
+    """Bar with the thickness slots open on its front edge (-Y) and the knob
+    pockets behind them."""
+    go, no_go = STONE_T + THICKNESS_TOL, STONE_T - THICKNESS_TOL
+    slots = [(go, "GO"), (no_go, "NO")]
+    widths = [w for w, _ in slots] + [d for _, d, _ in KNOBS]
+    length = sum(widths) + GAUGE_GAP * (len(widths) + 1) + FEELER_LABEL_W
+    xs, x = [], -length / 2 + GAUGE_GAP
+    for w in widths:
+        xs.append(x + w / 2)
+        x += w + GAUGE_GAP
+
+    with bd.BuildPart() as part:
+        bd.Box(
+            length,
+            GAUGE_W,
+            GAUGE_T,
+            align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+        )
+        bd.fillet(part.edges().filter_by(bd.Axis.Z), radius=3.0)
+        # Feeler tab off the +X end, flat on the bed
+        with bd.Locations((length / 2 + FEELER_L / 2 - 1, 0, 0)):
+            bd.Box(
+                FEELER_L + 2,
+                FEELER_W,
+                FEELER_T,
+                align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+            )
+        y0 = -GAUGE_W / 2
+        for (w, _), sx in zip(slots, xs):
+            with bd.Locations((sx, y0 + SLOT_DEPTH / 2 - 1, GAUGE_T / 2)):
+                bd.Box(w, SLOT_DEPTH + 2, GAUGE_T + 2, mode=bd.Mode.SUBTRACT)
+        for (_, d, depth), kx in zip(KNOBS, xs[len(slots) :]):
+            ky = y0 + GAUGE_W - d / 2 - 4.0
+            with bd.Locations((kx, ky, GAUGE_T)):
+                bd.Hole((d + HOLE_COMP) / 2, depth=depth)
+                bd.Hole(POP_HOLE_D / 2)
+
+        with bd.BuildSketch(bd.Plane.XY.offset(GAUGE_T)):
+            for (w, label), sx in zip(slots, xs):
+                with bd.Locations((sx, y0 + SLOT_DEPTH + 13)):
+                    bd.Text(label, 5.5, font_style=BOLD)
+                with bd.Locations((sx, y0 + SLOT_DEPTH + 5)):
+                    bd.Text(f"{w:g}", 5.5, font_style=BOLD)
+            for (name, d, _), kx in zip(KNOBS, xs[len(slots) :]):
+                with bd.Locations((kx, y0 + 12)):
+                    bd.Text(name, 5, font_style=BOLD)
+                with bd.Locations((kx, y0 + 5)):
+                    bd.Text(f"Ø{d:g}", 5, font_style=BOLD)
+            with bd.Locations(
+                bd.Location((length / 2 - FEELER_LABEL_W / 2, 0), (0, 0, 90))
+            ):
+                bd.Text(f"BIL {FEELER_T:g} NEI", 5, font_style=BOLD)
+        bd.extrude(amount=-ENGRAVE, mode=bd.Mode.SUBTRACT)
+    return part
+
+
+def build_screw():
+    """DIN 7991 M4x20 countersunk screw, head up, its top at z = 0."""
+    head_d, head_k, length = 8.0, 2.0, 20.0
+    with bd.BuildPart() as part:
+        # Widest at the top, narrowing down into the shank
+        bd.Cone(
+            2.0,
+            head_d / 2,
+            head_k,
+            align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MAX),
+        )
+        with bd.Locations((0, 0, -head_k)):
+            bd.Cylinder(
+                2.0,
+                length - head_k,
+                align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MAX),
+            )
+    return part.part
+
+
+def assembly():
+    """EHT's enclosure with both stone panels screwed on, Z up: a list of
+    (label, colour, shape)."""
+    back = bd.import_step(BACK_STEP)
+    front = FRONT_TO_BACK * bd.import_step(FRONT_STEP)
+    # The cover is 0.25 mm wider each side than the side walls; the stones
+    # rest on its edges
+    x_wall = min(back.bounding_box().min.X, front.bounding_box().min.X)
+    # Panel frame (depth, height, thickness out) onto the left side wall:
+    # depth to +Z, thickness out to -X
+    on_left = bd.Pos(x_wall, 0, 0) * bd.Rot(0, -90, 0)
+    panel, screw = build_panel(), build_screw()
+    screws = [bd.Pos(h.X, h.Y, STONE_T - 0.3) * screw for h in holes()]
+    left = [on_left * panel] + [on_left * s for s in screws]
+    right = [bd.mirror(s, bd.Plane.YZ) for s in left]
+    stone, steel = bd.Color(0.33, 0.3, 0.28), bd.Color("silver")
+    parts = [
+        ("back", bd.Color(0.12, 0.12, 0.13), back),
+        ("front", bd.Color(0.2, 0.2, 0.22), front),
+    ]
+    for side, shapes in (("left", left), ("right", right)):
+        parts.append((f"stone_{side}", stone, shapes[0]))
+        parts += [(f"screw_{side}_{i}", steel, s) for i, s in enumerate(shapes[1:])]
+    # EHT's files have Y up
+    upright = bd.Rot(90, 0, 0)
+    return [(label, color, upright * shape) for label, color, shape in parts]
+
+
+def run_assembly():
+    """Show the enclosure with its stones, to see the overhang on the real
+    thing."""
+    parts = []
+    for label, color, shape in assembly():
+        shape.label, shape.color = label, color
+        parts.append(shape)
+    show(*parts, reset_camera=Camera.RESET)
+
+
+def export_render_meshes(out_dir):
+    """STL per part of the assembly, Z up in mm, for rendering."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for label, _, shape in assembly():
+        bd.export_stl(
+            shape, out / f"{label}.stl", tolerance=0.02, angular_tolerance=0.1
+        )
+
+
+def run():
+    box = build_box()
+    box.label, box.color = "box", bd.Color("orange")
+    parts = [box]
+    for i, screw in enumerate(box_screws()):
+        screw.label, screw.color = f"screw_{i}", bd.Color("silver")
+        parts.append(screw)
+    stone = build_stone("left")
+    stone.label, stone.color = "stone_left", bd.Color(0.15, 0.15, 0.17, 0.6)
+    gauge = bd.Pos(0, -45, 0) * build_gauge().part
+    gauge.label, gauge.color = "gauge", bd.Color("orange")
+    show(*parts, stone, gauge, reset_camera=Camera.RESET)
+
+
+def check_fit(box):
+    """Nominal stones, left outer face up and right outer face down, sit in
+    the box touching neither it nor the screws, flush with the rim, and the
+    screw tips stay under the rim."""
+    screws = box_screws()
+    rim = box.bounding_box().max.Z
+    for side in ("left", "right"):
+        stone = build_stone(side)
+        overlap = (box & stone).volume + sum((s & stone).volume for s in screws)
+        print(f"Nominal {side} stone overlap with box and screws: {overlap:.6f} mm^3")
+        assert overlap < 1e-6
+        assert abs(stone.bounding_box().max.Z - rim) < 1e-6
+    tip = max(s.bounding_box().max.Z for s in screws)
+    print(f"Screw tips {rim - tip:.1f} mm under the rim")
+    assert 0 < rim - tip < 3
+    # Heads and nuts sit in their seats without the parts colliding
+    clash = sum((s & box).volume for s in screws)
+    print(f"Screw and nut overlap with box: {clash:.3f} mm^3")
+    assert clash < 1e-6
+
+
+def template_svg(side, overhang=STONE_OVERHANG):
+    """A4 page with the stone at 1:1, seen from outside, to print on paper
+    and cut out: the stone's cut line, the enclosure side inside it, and the
+    screw holes with their countersinks. A scale bar to check that the
+    printer didn't scale it."""
+    page_w, page_h = 210.0, 297.0
+    st, sc, hs = stone_corners(overhang), side_corners(), holes()
+    xs = [p.X for p in st]
+    ys = [p.Y for p in st]
+    flip = -1 if side == "right" else 1
+    ox = page_w / 2 - flip * (min(xs) + max(xs)) / 2
+    oy = 40 + max(ys)  # stone top 40 mm below the page top
+
+    def pt(p):
+        return f"{ox + flip * p.X:.3f},{oy - p.Y:.3f}"
+
+    def poly(corners, style):
+        return f'<polygon points="{" ".join(pt(c) for c in corners)}" {style}/>'
+
+    out = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{page_w}mm" '
+            f'height="{page_h}mm" viewBox="0 0 {page_w} {page_h}" '
+            'font-family="Helvetica, Arial, sans-serif">'
+        ),
+        f'<rect width="{page_w}" height="{page_h}" fill="white"/>',
+        poly(st, 'fill="none" stroke="black" stroke-width="0.3"'),
+        poly(
+            sc, 'fill="none" stroke="#888" stroke-width="0.2" stroke-dasharray="2 1.5"'
+        ),
+    ]
+    for h in hs:
+        x, y = ox + flip * h.X, oy - h.Y
+        out += [
+            (
+                f'<circle cx="{x:.3f}" cy="{y:.3f}" r="{SCREW_CLEAR_D / 2}" fill="none" '
+                'stroke="black" stroke-width="0.2"/>'
+            ),
+            (
+                f'<circle cx="{x:.3f}" cy="{y:.3f}" r="{SCREW_HEAD_D / 2}" fill="none" '
+                'stroke="#888" stroke-width="0.15" stroke-dasharray="1 0.8"/>'
+            ),
+            (
+                f'<path d="M{x - 6:.3f} {y:.3f}H{x + 6:.3f}M{x:.3f} {y - 6:.3f}V{y + 6:.3f}" '
+                'stroke="black" stroke-width="0.1"/>'
+            ),
+        ]
+    back = ox + flip * min(xs)
+    anchor = "end" if side == "right" else "start"
+    out += [
+        (
+            f'<text x="{page_w / 2}" y="20" font-size="9" font-weight="bold" '
+            f'text-anchor="middle">{"VINSTRI" if side == "left" else "HÆGRI"} HLIÐ, '
+            f"SÉÐ UTAN FRÁ, +{overhang:g} mm</text>"
+        ),
+        (
+            f'<text x="{back + flip * 3:.3f}" y="{oy - max(ys) / 2:.3f}" font-size="4" '
+            f'text-anchor="{anchor}">BAK</text>'
+        ),
+        (
+            f'<text x="{page_w / 2}" y="{oy + 12:.3f}" font-size="3.5" text-anchor="middle">'
+            f"Heil lína: steinninn, {overhang:g} mm út fyrir hlífina.  "
+            "Strikalína: álhlífin.</text>"
+        ),
+        (
+            f'<text x="{page_w / 2}" y="{oy + 18:.3f}" font-size="3.5" text-anchor="middle">'
+            f"Göt Ø{SCREW_CLEAR_D:g} fyrir M4, úrsnörun Ø{SCREW_HEAD_D:g} (DIN 7991)."
+            "</text>"
+        ),
+    ]
+    # Scale check both ways: a laser printer can stretch along the paper
+    # feed differently from across it
+    sx, sy = page_w / 2 - 50, page_h - 30
+    vx, vy = 12.0, 100.0
+    out += [
+        (
+            f'<path d="M{sx} {sy}H{sx + 100}M{sx} {sy - 3}V{sy + 3}M{sx + 100} {sy - 3}'
+            f'V{sy + 3}" stroke="black" stroke-width="0.3"/>'
+        ),
+        (
+            f'<path d="M{vx} {vy}V{vy + 100}M{vx - 3} {vy}H{vx + 3}M{vx - 3} {vy + 100}'
+            f'H{vx + 3}" stroke="black" stroke-width="0.3"/>'
+        ),
+        (
+            f'<text x="{page_w / 2}" y="{sy + 8}" font-size="3.5" text-anchor="middle">'
+            "Prentið í 100 % (raunstærð). Báðar línurnar eiga að vera 100 mm.</text>"
+        ),
+        "</svg>",
+    ]
+    return "\n".join(out)
+
+
+def export():
+    check()
+    for side in ("left", "right"):
+        Path(f"katla_stone_template_{side}.svg").write_text(template_svg(side))
+    # One PDF to print at 100 %, one side per sheet: the office Brother
+    # defaults to duplex, and a sheet's back never lines up with its front.
+    #   rsvg-convert -f pdf -o katla_stone_template.pdf katla_stone_template_*.svg
+    #   lp -o sides=one-sided -o Duplex=None -o print-scaling=none \
+    #     katla_stone_template.pdf
+    box = build_box()
+    check_fit(box)
+    for name, part in (
+        ("katla_stone_jig", box),
+        ("katla_stone_gauge", build_gauge().part),
+        ("katla_side_panel", build_panel(both_faces=True)),
+        ("katla_side_test_left", build_test_plate()),
+    ):
+        assert part is not None and part.is_valid
+        bd.export_step(part, f"{name}.step")
+        bd.export_stl(part, f"{name}.stl")
+        bb = part.bounding_box()
+        print(f"Exported: {name}.step, {name}.stl")
+        print(f"  {bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.1f} mm")
+
+
+if __name__ == "__main__":
+    export()
