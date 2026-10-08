@@ -682,6 +682,85 @@ def template_svg(side, overhang=STONE_OVERHANG):
                 'stroke="black" stroke-width="0.1"/>'
             ),
         ]
+
+    def num(v, digits=1):
+        return f"{v:.{digits}f}".replace(".", ",")
+
+    def page(v):
+        return ox + flip * v.X, oy - v.Y
+
+    def label(x, y, angle, text):
+        # Keep text reading left to right whichever way the line runs
+        if angle > 90:
+            angle -= 180
+        elif angle < -90:
+            angle += 180
+        return (
+            f'<text x="{x:.2f}" y="{y:.2f}" font-size="3.2" text-anchor="middle" '
+            f'dominant-baseline="middle" transform="rotate({angle:.2f} {x:.2f} {y:.2f})">'
+            f"{text}</text>"
+        )
+
+    cx = sum(page(c)[0] for c in st) / len(st)
+    cy = sum(page(c)[1] for c in st) / len(st)
+
+    # Length of each side along it, just outside the outline (sharp corners)
+    for a_, b_ in zip(st, st[1:] + st[:1]):
+        (x0, y0), (x1, y1) = page(a_), page(b_)
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        length = math.hypot(x1 - x0, y1 - y0)
+        nx, ny = -(y1 - y0) / length, (x1 - x0) / length
+        if nx * (mx - cx) + ny * (my - cy) < 0:  # point away from the middle
+            nx, ny = -nx, -ny
+        angle = math.degrees(math.atan2(y1 - y0, x1 - x0))
+        out.append(label(mx + nx * 5, my + ny * 5, angle, f"{num(length)} mm"))
+
+    # Angle inside each corner, written along its bisector
+    for i, c in enumerate(st):
+        prev, nxt = st[i - 1], st[(i + 1) % len(st)]
+        u, w = (prev - c).normalized(), (nxt - c).normalized()
+        inside = math.degrees(math.acos(max(-1.0, min(1.0, u.dot(w)))))
+        bis = (u + w).normalized()
+        # Further in for a sharp corner, so the text clears both edges
+        reach = 4.5 / math.sin(math.radians(inside) / 2)
+        x, y = page(c + bis * reach)
+        out.append(
+            f'<text x="{x:.2f}" y="{y:.2f}" font-size="3.2" text-anchor="middle" '
+            f'dominant-baseline="middle">{inside:.0f}°</text>'
+        )
+
+    # Each hole's distance square to its two nearest edges, and the spacing
+    # between holes, as thin dimension lines
+    edges = {
+        "bottom": (st[0], st[1]),
+        "slope": (st[1], st[2]),
+        "top": (st[2], st[3]),
+        "back": (st[3], st[0]),
+    }
+    nearest = [("back", "bottom"), ("bottom", "slope"), ("slope", "top")]
+
+    def dim(p0, p1, text, side=1.0):
+        (x0, y0), (x1, y1) = p0, p1
+        length = math.hypot(x1 - x0, y1 - y0)
+        nx, ny = -(y1 - y0) / length * side, (x1 - x0) / length * side
+        angle = math.degrees(math.atan2(y1 - y0, x1 - x0))
+        return [
+            (
+                f'<path d="M{x0:.2f} {y0:.2f}L{x1:.2f} {y1:.2f}" stroke="#c00" '
+                'stroke-width="0.15"/>'
+            ),
+            label((x0 + x1) / 2 + nx * 2.2, (y0 + y1) / 2 + ny * 2.2, angle, text),
+        ]
+
+    for h, pair in zip(hs, nearest):
+        for e in pair:
+            a_, b_ = edges[e]
+            t = (b_ - a_).normalized()
+            foot = a_ + t * (h - a_).dot(t)
+            out += dim(page(h), page(foot), num(edge_distance(h, a_, b_)))
+    rb, fb, tp = hs
+    out += dim(page(rb), page(fb), f"{num((fb - rb).length, 2)} mm", side=-1.0)
+    out += dim(page(fb), page(tp), f"{num((tp - fb).length)} mm")
     back = ox + flip * min(xs)
     anchor = "end" if side == "right" else "start"
     out += [
@@ -704,14 +783,14 @@ def template_svg(side, overhang=STONE_OVERHANG):
             f'text-anchor="{anchor}">BAK</text>'
         ),
         (
-            f'<text x="{page_w / 2}" y="{oy + 12:.3f}" font-size="3.5" text-anchor="middle">'
+            f'<text x="{page_w / 2}" y="{oy + 15:.3f}" font-size="3.5" text-anchor="middle">'
             f"Heil lína: steinninn, {overhang:g} mm út fyrir hlífina.  "
             "Strikalína: álhlífin.</text>"
         ),
         (
-            f'<text x="{page_w / 2}" y="{oy + 18:.3f}" font-size="3.5" text-anchor="middle">'
-            f"Göt Ø{SCREW_CLEAR_D:g} fyrir M4, úrsnörun Ø{SCREW_HEAD_D:g} (DIN 7991)."
-            "</text>"
+            f'<text x="{page_w / 2}" y="{oy + 21:.3f}" font-size="3.5" text-anchor="middle">'
+            f"Göt Ø{num(SCREW_CLEAR_D)} fyrir M4, úrsnörun Ø{num(SCREW_HEAD_D)} (DIN 7991). "
+            "Rauð mál í mm frá miðju gats.</text>"
         ),
     ]
     # Scale check both ways: a laser printer can stretch along the paper
