@@ -686,9 +686,18 @@ def template_svg(side, overhang=STONE_OVERHANG):
     anchor = "end" if side == "right" else "start"
     out += [
         (
-            f'<text x="{page_w / 2}" y="20" font-size="9" font-weight="bold" '
-            f'text-anchor="middle">{"VINSTRI" if side == "left" else "HÆGRI"} HLIÐ, '
-            f"SÉÐ UTAN FRÁ, +{overhang:g} mm</text>"
+            f'<text x="{page_w / 2}" y="18" font-size="9" font-weight="bold" '
+            f'text-anchor="middle">HLIÐARPLATA, +{overhang:g} mm</text>'
+        ),
+        # One sheet does both sides: turned over it is the other one
+        (
+            f'<text x="{page_w / 2}" y="25" font-size="4" text-anchor="middle">'
+            + (
+                "Vinstri hlið séð utan frá. Snúið blaðinu við fyrir hægri hlið."
+                if side == "left"
+                else "Hægri hlið séð utan frá. Snúið blaðinu við fyrir vinstri hlið."
+            )
+            + "</text>"
         ),
         (
             f'<text x="{back + flip * 3:.3f}" y="{oy - max(ys) / 2:.3f}" font-size="4" '
