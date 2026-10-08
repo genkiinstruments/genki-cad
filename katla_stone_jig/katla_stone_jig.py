@@ -355,17 +355,6 @@ def build_box():
             bd.Circle((WASHER_D + WASHER_FIT) / 2)
         bd.extrude(amount=-WASHER_T, mode=bd.Mode.SUBTRACT)
 
-        # Labels on the floor, under the stone: which way up each side goes
-        with bd.BuildSketch(bd.Plane.XY.offset(FLOOR_T)):
-            with bd.Locations((bb.center().X - 20, bb.min.Y + 80)):
-                bd.Text("VINSTRI: UTAN UPP", 7, font_style=BOLD)
-            with bd.Locations((bb.center().X - 20, bb.min.Y + 66)):
-                bd.Text("HÆGRI: UTAN NIÐUR", 7, font_style=BOLD)
-            with bd.Locations(
-                bd.Location((bb.min.X + 7, bb.center().Y + 35), (0, 0, 90))
-            ):
-                bd.Text("BAK", 8, font_style=BOLD)
-        bd.extrude(amount=-ENGRAVE, mode=bd.Mode.SUBTRACT)
     return part.part
 
 
