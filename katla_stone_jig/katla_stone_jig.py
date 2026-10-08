@@ -75,7 +75,7 @@ TEST_RIB_W = 5.0
 TEST_RING_D = 14.0
 
 # --- Knob pockets the inserts go into: (name, diameter, depth) ---
-KNOBS = [("ON/OFF", 14.0, 3.75), ("FILTER", 24.0, 4.0)]
+KNOBS = [("ON/OFF", 14.0, 3.2), ("FILTER", 24.0, 3.2)]
 
 # --- Tolerances ---
 FIT = 0.25  # gap all round between the stone and the box wall
@@ -123,6 +123,12 @@ FEELER_L = 22.0
 FEELER_LABEL_W = 12.0  # bar extension the tab's label is engraved on
 
 assert max(depth for _, _, depth in KNOBS) + 2.0 <= GAUGE_T
+
+# --- Knob pocket test block: each pocket at a few depths round the nominal,
+# to find which one the real inserts sit right in ---
+KNOB_TEST_DEPTHS = [3.0, 3.2, 3.4]
+KNOB_TEST_GAP = 6.0
+KNOB_TEST_FLOOR = 1.6
 
 
 @cache
@@ -456,6 +462,41 @@ def build_stone(side):
     return bd.Pos(0, 0, FLOOR_T) * stone
 
 
+def build_knob_test():
+    """Block with a column of knob pockets per test depth, the depth
+    engraved above each column."""
+    widest = max(d for _, d, _ in KNOBS)
+    pitch = widest + KNOB_TEST_GAP
+    length = pitch * len(KNOB_TEST_DEPTHS) + KNOB_TEST_GAP
+    rows = [d for _, d, _ in KNOBS]
+    label_h = 8.0
+    width = sum(rows) + KNOB_TEST_GAP * (len(rows) + 1) + label_h
+    height = max(KNOB_TEST_DEPTHS) + KNOB_TEST_FLOOR
+    with bd.BuildPart() as part:
+        bd.Box(
+            length,
+            width,
+            height,
+            align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+        )
+        bd.fillet(part.edges().filter_by(bd.Axis.Z), radius=3.0)
+        for col, depth in enumerate(KNOB_TEST_DEPTHS):
+            x = -length / 2 + KNOB_TEST_GAP + pitch * col + widest / 2
+            y = -width / 2 + KNOB_TEST_GAP
+            for d in rows:
+                with bd.Locations((x, y + d / 2, height)):
+                    bd.Hole((d + HOLE_COMP) / 2, depth=depth)
+                    bd.Hole(POP_HOLE_D / 2)
+                y += d + KNOB_TEST_GAP
+        with bd.BuildSketch(bd.Plane.XY.offset(height)):
+            for col, depth in enumerate(KNOB_TEST_DEPTHS):
+                x = -length / 2 + KNOB_TEST_GAP + pitch * col + widest / 2
+                with bd.Locations((x, width / 2 - label_h / 2 - 1)):
+                    bd.Text(f"{depth:.1f}", 5.5, font_style=BOLD)
+        bd.extrude(amount=-ENGRAVE, mode=bd.Mode.SUBTRACT)
+    return part.part
+
+
 def build_gauge():
     """Bar with the thickness slots open on its front edge (-Y) and the knob
     pockets behind them."""
@@ -722,6 +763,7 @@ def export():
     for name, part in (
         ("katla_stone_jig", box),
         ("katla_stone_gauge", build_gauge().part),
+        ("katla_knob_test", build_knob_test()),
         ("katla_side_panel", build_panel(both_faces=True)),
         ("katla_side_test_left", build_test_plate()),
     ):
