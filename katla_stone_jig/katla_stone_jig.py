@@ -91,8 +91,13 @@ HOLE_COMP = 0.1
 FLOOR_T = 8.0
 SCREW_HOLE_D = 4.3  # clearance; the nut does the holding
 NUT_AF = 7.0  # across flats
-NUT_H = 3.2
+NUT_H = 2.9  # measured on the nuts we have; DIN 934 allows up to 3.2
 NUT_FIT = 0.25  # extra across flats and depth for the pocket
+# A washer under each nut spreads the pull of a stone levered on a screw
+# over three times the nut's own footprint (DIN 125 M4)
+WASHER_D = 9.0
+WASHER_T = 0.8
+WASHER_FIT = 0.4
 WALL_W = 3.0
 WALL_H = STONE_T  # a correct stone sits flush with the rim
 # Notches in the wall to get a finger under the stone
@@ -341,6 +346,14 @@ def build_box():
         ):
             bd.RegularPolygon((NUT_AF + NUT_FIT) / 2, 6, major_radius=False)
         bd.extrude(amount=-(NUT_H + NUT_FIT), mode=bd.Mode.SUBTRACT)
+        # Washer pockets under the nuts; the floor overhangs their edge by
+        # about 1 mm, which prints without support
+        with (
+            bd.BuildSketch(bd.Plane.XY.offset(FLOOR_T - NUT_H - NUT_FIT)),
+            bd.Locations(*[(h.X, h.Y) for h in holes()]),
+        ):
+            bd.Circle((WASHER_D + WASHER_FIT) / 2)
+        bd.extrude(amount=-WASHER_T, mode=bd.Mode.SUBTRACT)
 
         # Labels on the floor, under the stone: which way up each side goes
         with bd.BuildSketch(bd.Plane.XY.offset(FLOOR_T)):
@@ -357,14 +370,17 @@ def build_box():
 
 
 def box_screws():
-    """The three M4x20 screws and their nuts as they sit in the box: heads
-    flush with its bottom, threads up, nuts flush in the floor."""
+    """The three M4x20 screws, washers and nuts as they sit in the box:
+    heads flush with its bottom, threads up, nuts flush in the floor."""
     flip = bd.Rot(180, 0, 0)  # build_screw() has its head up
     nut = bd.extrude(bd.RegularPolygon(NUT_AF / 2, 6, major_radius=False), NUT_H)
+    washer = bd.extrude(bd.Circle(WASHER_D / 2) - bd.Circle(SCREW_HOLE_D / 2), WASHER_T)
+    nut_z = FLOOR_T - NUT_H - NUT_FIT
     out = []
     for h in holes():
         out.append(bd.Pos(h.X, h.Y, 0) * flip * build_screw())
-        out.append(bd.Pos(h.X, h.Y, FLOOR_T - NUT_H - NUT_FIT) * nut)
+        out.append(bd.Pos(h.X, h.Y, nut_z - WASHER_T) * washer)
+        out.append(bd.Pos(h.X, h.Y, nut_z) * nut)
     return out
 
 
