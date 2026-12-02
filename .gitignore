@@ -73,3 +73,9 @@ venv.bak/
 *.stl
 *.step
 *.3mf
+
+# Generated drawings, templates, videos and SolidCraft results
+*.svg
+*.pdf
+*.mp4
+result.json
