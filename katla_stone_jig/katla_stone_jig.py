@@ -3,6 +3,7 @@ from functools import cache
 from pathlib import Path
 
 import build123d as bd
+from drawing_sheet import PAGE_H, PAGE_W, Sheet, loop, num, xy
 from ocp_vscode import Camera, show
 
 # Check jig for Katla's lava stone parts, for Steinkompaní to try each piece
@@ -61,6 +62,10 @@ SHEET_SLOPE_PITCH = 110.0
 SCREW_L = 20.0  # overall, head included
 # DIN 7991 M4 countersunk head: 90 deg, head up to 8.96 across
 SCREW_CLEAR_D = 4.5  # ISO 273 medium clearance for M4
+# The stones' own through holes, as Binni drills them: 5-6 on his stones
+# (2026-11-27). The countersink still centres the screw head.
+STONE_HOLE_D = 6.0
+STONE_HOLE_MIN = 5.0
 SCREW_HEAD_D = 9.2  # a little over the head so it sits just below flush
 SCREW_HEAD_ANGLE = 90.0
 
@@ -818,8 +823,309 @@ def template_svg(side, overhang=STONE_OVERHANG):
     return "\n".join(out)
 
 
+# --- Stonemason's drawing ---
+# One A4 sheet per side: the outside face at 1:1 with its dimensions, tables
+# of the corners and holes in mm from corner 1 (back-bottom), and a section
+# through the back hole at 2:1 showing the countersink and the chamfer.
+DRAWING_DATE = "27. nóvember 2026"
+DETAIL_SCALE = 1.5
+DETAIL_LEN = 42.0  # how far in from the back edge the section shows
+
+
+def drawing_data():
+    """The stone's corners and holes in mm from corner 1, and each hole's
+    distance square to its two nearest edges."""
+    st, hs = stone_corners(), holes()
+    o = st[0]
+
+    def rel(v):
+        return (round(v.X - o.X, 2), round(v.Y - o.Y, 2))
+
+    edges = {
+        "botni": (st[0], st[1]),
+        "halla": (st[1], st[2]),
+        "toppi": (st[2], st[3]),
+        "baki": (st[3], st[0]),
+    }
+    nearest = [("baki", "botni"), ("botni", "halla"), ("halla", "toppi")]
+    return {
+        "corners": [rel(v) for v in st],
+        "holes": [rel(v) for v in hs],
+        "edge_dist": [
+            [(e, edge_distance(h, *edges[e])) for e in pair]
+            for h, pair in zip(hs, nearest)
+        ],
+    }
+
+
+def corner_angles(corners):
+    out = []
+    for i, c in enumerate(corners):
+        u = (bd.Vector(*corners[i - 1]) - bd.Vector(*c)).normalized()
+        w = (bd.Vector(*corners[(i + 1) % len(corners)]) - bd.Vector(*c)).normalized()
+        out.append(math.degrees(math.acos(max(-1.0, min(1.0, u.dot(w))))))
+    return out
+
+
+def draw_hole_detail(sh, ox, oy, flip):
+    """Section B-B through the back hole at 2:1, its top-left at (ox, oy):
+    the stone from its back edge to past the hole, outside face up, with the
+    countersink, the through hole and the outside face's chamfer."""
+    s, t, ch = DETAIL_SCALE, STONE_T, PANEL_EDGE_CHAMFER
+    hx = holes()[0].X - stone_corners()[0].X
+    r, R = STONE_HOLE_D / 2, SCREW_HEAD_D / 2
+    sink = R - r  # 90 deg: as deep as it is wide on each side
+    w = DETAIL_LEN * s
+    x0 = ox + (w if flip else 0)
+    fx = -1 if flip else 1
+    y0 = oy + 16 + t * s  # inside face
+
+    def p(x, y):
+        return (x0 + fx * x * s, y0 - y * s)
+
+    back = [
+        p(0, 0),
+        p(hx - r, 0),
+        p(hx - r, t - sink),
+        p(hx - R, t),
+        p(ch, t),
+        p(0, t - ch),
+    ]
+    front = [
+        p(hx + r, 0),
+        p(DETAIL_LEN, 0),
+        p(DETAIL_LEN, t),
+        p(hx + R, t),
+        p(hx + r, t - sink),
+    ]
+    clip = "".join(
+        "M" + "L".join(f"{x:.3f} {y:.3f}" for x, y in piece) + "Z"
+        for piece in (back, front)
+    )
+    sh.out.append(f'<clipPath id="cut"><path d="{clip}"/></clipPath>')
+    hatch = "".join(f"M{ox - 40 + i * 1.5:.2f} {y0:.2f}l40 -40" for i in range(90))
+    sh.out.append(
+        f'<path d="{hatch}" stroke="#666" stroke-width="0.12" clip-path="url(#cut)"/>'
+    )
+    # Outline, leaving the break on the far end thin
+    sh.path("M" + "L".join(f"{x:.3f} {y:.3f}" for x, y in [*back, back[0]]), w=0.35)
+    sh.path(
+        "M" + "L".join(f"{x:.3f} {y:.3f}" for x, y in front[2:] + front[:2]), w=0.35
+    )
+    sh.line(p(DETAIL_LEN, 0), p(DETAIL_LEN, t), w=0.15, dash="2 1")
+    # Hole centre line
+    sh.line(p(hx, -3), p(hx, t + 3), w=0.1, dash="3 0.8 0.5 0.8")
+    sh.text((x0 + fx * w / 2, oy - 3), "SNIÐ GEGNUM GAT A  1,5:1", 2.8, bold=True)
+    sh.dim(p(0, t), p(hx, t), -13 * fx, num(hx))
+    sh.dim(p(hx - R, t), p(hx + R, t), -5 * fx, f"Ø{num(SCREW_HEAD_D)} × 90°")
+    sh.dim(p(hx - r, 0), p(hx + r, 0), 5 * fx, f"Ø{num(STONE_HOLE_D)}")
+    sh.dim(p(DETAIL_LEN, 0), p(DETAIL_LEN, t), 5 * fx, num(t))
+    lx, ly = p(ch / 2, t - ch / 2)
+    sh.line((lx, ly), (lx - fx * 8, ly - 9), w=0.13)
+    sh.arrow((lx, ly), (lx - fx * 8, ly - 9))
+    sh.text(
+        (lx - fx * 9, ly - 11),
+        f"fas {num(ch)} × 45°",
+        2.6,
+        anchor="end" if not flip else "start",
+    )
+    side_anchor = "end" if not flip else "start"
+    sh.text(p(-2, t - 2), "ytri hlið", 2.4, anchor=side_anchor)
+    sh.text(p(-2, 2), "innri hlið", 2.4, anchor=side_anchor)
+
+
+def draw_view(sh, flip):
+    """The outside face at 1:1 on the page with its corners, angles, edge
+    lengths and holes dimensioned; returns its left edge and top."""
+    d = drawing_data()
+    corners, hs = d["corners"], d["holes"]
+    w_model = max(x for x, _ in corners)
+    h_model = max(y for _, y in corners)
+    # 1:1, the back edge towards the page edge it's dimensioned from
+    top = 44.0
+    x_left = PAGE_W - 33 - w_model if flip else 33.0
+    x0 = x_left + (w_model if flip else 0)
+    fx = -1 if flip else 1
+
+    def p(v):
+        return (x0 + fx * v[0], top + h_model - v[1])
+
+    st = [bd.Vector(*c) for c in corners]
+    sc = [bd.Vector(*p(xy(c - stone_corners()[0]))) for c in side_corners()]
+    sh.poly([xy(v) for v in sc], w=0.15, dash="2 1.5", color="#888")
+    sh.poly([p(c) for c in corners], w=0.4)
+    face = bd.Face(bd.Wire.make_polygon(st))
+    inner = bd.offset(face, -PANEL_EDGE_CHAMFER, kind=bd.Kind.INTERSECTION)
+    sh.poly([p(xy(v)) for v in loop(inner.faces()[0])], w=0.1)
+    for i, hc in enumerate(hs):
+        c = p(hc)
+        sh.circle(c, STONE_HOLE_D / 2, w=0.25)
+        sh.circle(c, SCREW_HEAD_D / 2, w=0.18)
+        for a, b in (((-7, 0), (7, 0)), ((0, -7), (0, 7))):
+            sh.line(
+                (c[0] + a[0], c[1] + a[1]),
+                (c[0] + b[0], c[1] + b[1]),
+                w=0.08,
+                dash="2 0.6 0.4 0.6",
+            )
+        sh.text((c[0] + fx * 6.5, c[1] - 6), "ABC"[i], 3.2, bold=True)
+
+    # Corner numbers just outside each corner, and the angles inside them
+    cx = sum(c[0] for c in corners) / 4
+    cy = sum(c[1] for c in corners) / 4
+    for i, (c, ang) in enumerate(zip(corners, corner_angles(corners))):
+        v = bd.Vector(c[0] - cx, c[1] - cy).normalized() * 8
+        sh.text(p((c[0] + v.X, c[1] + v.Y)), str(i + 1), 3.2, bold=True)
+        u = (st[i - 1] - st[i]).normalized() + (st[(i + 1) % 4] - st[i]).normalized()
+        q = st[i] + u.normalized() * (6 / math.sin(math.radians(ang) / 2))
+        sh.text(p(xy(q)), f"{ang:.0f}°", 2.8)
+
+    # Overall dimensions; "right of a->b" flips with the view
+    f = -1 if flip else 1
+    c1, c2, c3, c4 = corners
+    sh.dim(p(c1), p(c2), 9 * f, num(c2[0]))
+    sh.dim(p(c1), p(c4), -8 * f, num(c4[1]))
+    sh.line(p(c3), p((0, c3[1])), w=0.1, dash="2 1")
+    sh.dim(p(c1), p((0, c3[1])), -17 * f, num(c3[1]))
+    sh.dim(p((0, c3[1])), p(c3), -5 * f, num(c3[0]))
+    # Edge lengths along the slope and the top
+    for a, b in ((c2, c3), (c3, c4)):
+        sh.dim(p(a), p(b), 6 * f, num((bd.Vector(*b) - bd.Vector(*a)).length))
+
+    # Each hole square to its two nearest edges, and A-B
+    for h, dists in zip(hs, d["edge_dist"]):
+        hv = bd.Vector(*h)
+        for e, dist in dists:
+            ia = {"botni": 0, "halla": 1, "toppi": 2, "baki": 3}[e]
+            a, b = st[ia], st[(ia + 1) % 4]
+            t = (b - a).normalized()
+            foot = a + t * (hv - a).dot(t)
+            sh.dim(p(h), p(xy(foot)), 0, num(dist))
+    sh.dim(p(hs[0]), p(hs[1]), 0, num(hs[1][0] - hs[0][0], 2))
+    sh.text(p((8, 75)), "BAK", 3.0, anchor="end" if flip else "start")
+    return x_left, top
+
+
+def email_svg(side):
+    """Just the stone with its main dimensions and thickness, cropped round
+    it, for pasting into an email."""
+    flip = side == "right"
+    sh = Sheet()
+    x_left, top = draw_view(sh, flip)
+    w_model = max(x for x, _ in drawing_data()["corners"])
+    tx = x_left + w_model - 2 if not flip else x_left + 2
+    anchor = "end" if not flip else "start"
+    name = {"left": "Vinstri hlið", "right": "Hægri hlið"}[side]
+    sh.text((tx, top + 6), name, 5.0, anchor=anchor, bold=True)
+    sh.text(
+        (tx, top + 13), f"Þykkt er {num(STONE_T, 0)} mm", 5.0, anchor=anchor, bold=True
+    )
+    sh.text((tx, top + 19), "séð utan frá, mál í mm", 3.0, anchor=anchor)
+    return sh.svg(viewbox=(8.0, top - 14, PAGE_W - 16, 200.0))
+
+
+def drawing_svg(side):
+    d = drawing_data()
+    corners, hs = d["corners"], d["holes"]
+    w_model = max(x for x, _ in corners)
+    flip = side == "right"
+    sh = Sheet()
+    name = {"left": "VINSTRI", "right": "HÆGRI"}[side]
+    other = "Hægri" if side == "left" else "Vinstri"
+
+    sh.text((14, 14), f"KATLA – HLIÐARSTEINN: {name}", 5.2, anchor="start", bold=True)
+    # The one number he must not miss
+    sh.text(
+        (PAGE_W - 14, 14),
+        f"Þykkt er {num(STONE_T, 0)} mm",
+        5.2,
+        anchor="end",
+        bold=True,
+    )
+    sh.text(
+        (14, 21),
+        f"Hraunsteinn {num(STONE_T)} mm · mál í mm · mælikvarði 1:1 "
+        f"· Genki Instruments · {DRAWING_DATE}",
+        3.0,
+        anchor="start",
+    )
+    sh.text(
+        (14, 26),
+        f"Séð utan frá. {other} steinninn er spegilmynd af þessum. "
+        "Teikningin er í raunstærð: prentið í 100 %.",
+        3.0,
+        anchor="start",
+    )
+    sh.line((14, 30), (PAGE_W - 14, 30), w=0.3)
+
+    x_left, top = draw_view(sh, flip)
+
+    # Tables in the free space in front of the slope, top corner side
+    tx = x_left + 20 if flip else x_left + w_model - 55
+    sh.table(
+        tx,
+        top + 2,
+        "Horn",
+        ("", "x", "y"),
+        [(str(i + 1), num(x), num(y)) for i, (x, y) in enumerate(corners)],
+        (7, 14, 14),
+    )
+    sh.table(
+        tx,
+        top + 30,
+        "Göt",
+        ("", "x", "y"),
+        [("ABC"[i], num(x), num(y)) for i, (x, y) in enumerate(hs)],
+        (7, 14, 14),
+    )
+    sh.text((tx, top + 52), "x frá bakbrún, y frá botnbrún.", 2.4, anchor="start")
+
+    draw_hole_detail(sh, (PAGE_W - DETAIL_LEN * DETAIL_SCALE) / 2, 230.0, flip)
+
+    y = PAGE_H - 20
+    notes = [
+        (
+            f"Efni: hraunsteinn, {num(STONE_T)} mm þykkur (±{num(THICKNESS_TOL)}). "
+            "Útlínur ±0,5. Mál eru að hvössum hornum, fyrir fösun."
+        ),
+        (
+            f"Steinninn nær {num(STONE_OVERHANG, 0)} mm út fyrir álkassann (grá "
+            "strikalína) á öllum hliðum."
+        ),
+        (
+            f"Fasar 45°, {num(PANEL_EDGE_CHAMFER)} mm, á öllum brúnum ytri flatar og "
+            "á hornbrúnunum fjórum. Hornin sjálf hvöss, ekki rúnnuð."
+        ),
+        (
+            f"Göt A, B, C: Ø{num(STONE_HOLE_D)} í gegn ({num(STONE_HOLE_MIN)}–"
+            f"{num(STONE_HOLE_D)} í lagi), úrsnörun Ø{num(SCREW_HEAD_D)} "
+            "× 90° á ytri hlið (M4×20 DIN 7991). Mál að miðju gats."
+        ),
+    ]
+    for n_ in notes:
+        sh.text((14, y), n_, 2.6, anchor="start")
+        y += 4.0
+    # Scale check at 1:1
+    sx, sy = PAGE_W - 14 - 50, PAGE_H - 12.0  # beside the notes
+    sh.path(
+        f"M{sx} {sy}H{sx + 50}M{sx} {sy - 2}V{sy + 2}M{sx + 50} {sy - 2}V{sy + 2}",
+        w=0.3,
+    )
+    sh.text((sx + 25, sy - 3), "50 mm", 2.4)
+    return sh.svg()
+
+
+def export_drawing():
+    """The stonemason's drawing, one A4 sheet per side. To make the PDF:
+    rsvg-convert -f pdf -o katla_stone_drawing.pdf katla_stone_drawing_*.svg"""
+    for side in ("left", "right"):
+        Path(f"katla_stone_drawing_{side}.svg").write_text(drawing_svg(side))
+        Path(f"katla_stone_email_{side}.svg").write_text(email_svg(side))
+
+
 def export():
     check()
+    export_drawing()
     for side in ("left", "right"):
         Path(f"katla_stone_template_{side}.svg").write_text(template_svg(side))
     # One PDF to print at 100 %, one side per sheet: the office Brother
